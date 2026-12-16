@@ -7,12 +7,12 @@ pipeline {
     }
 
     environment {
-        DOCKER_IMAGE = 'demo-devops'
+        AWS_REGION = 'us-east-1'
+        ECR_REPOSITORY = 'demo-devops'
         DOCKER_TAG = "${BUILD_NUMBER}"
     }
 
     stages {
-
         stage('Checkout') {
             steps {
                 echo 'Checking out source code from GitHub'
@@ -22,19 +22,22 @@ pipeline {
 
         stage('Verify Source Code') {
             steps {
-                sh 'pwd'
-                sh 'ls -la'
-                sh 'ls -la pom.xml'
-                sh 'ls -la Dockerfile'
+                sh '''
+                    pwd
+                    ls -la
+                    ls -la pom.xml
+                    ls -la Dockerfile
+                '''
             }
         }
 
         stage('Build and Test') {
             steps {
                 echo 'Building and testing Spring Boot application'
-
-                sh 'chmod +x mvnw'
-                sh './mvnw clean verify'
+                sh '''
+                    chmod +x mvnw
+                    ./mvnw clean verify
+                '''
             }
         }
 
@@ -48,26 +51,69 @@ pipeline {
         stage('Docker Build') {
             steps {
                 echo 'Building Docker image'
-
                 sh '''
-                    docker build -t ${DOCKER_IMAGE}:${DOCKER_TAG} .
+                    docker build -t ${ECR_REPOSITORY}:${DOCKER_TAG} .
                 '''
             }
         }
 
         stage('Docker Image Verification') {
             steps {
-                echo 'Verifying Docker image'
+                sh 'docker image inspect ${ECR_REPOSITORY}:${DOCKER_TAG}'
+            }
+        }
 
-                sh 'docker image inspect ${DOCKER_IMAGE}:${DOCKER_TAG}'
+        stage('Push to AWS ECR') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'aws-ecr-credentials',
+                        usernameVariable: 'AWS_ACCESS_KEY_ID',
+                        passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+
+                        export AWS_DEFAULT_REGION="${AWS_REGION}"
+
+                        ACCOUNT_ID=$(aws sts get-caller-identity \
+                            --query Account --output text)
+
+                        ECR_REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+                        echo "Authenticating with Amazon ECR..."
+
+                        aws ecr get-login-password \
+                            --region "${AWS_REGION}" | \
+                            docker login \
+                            --username AWS \
+                            --password-stdin "${ECR_REGISTRY}"
+
+                        echo "Tagging Docker image..."
+
+                        docker tag \
+                            "${ECR_REPOSITORY}:${DOCKER_TAG}" \
+                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${DOCKER_TAG}"
+
+                        echo "Pushing image to ECR..."
+
+                        docker push \
+                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${DOCKER_TAG}"
+
+                        docker logout "${ECR_REGISTRY}"
+
+                        echo "Image successfully pushed to ECR."
+                    '''
+                }
             }
         }
     }
 
     post {
         success {
-            echo 'CI Pipeline completed successfully!'
-            echo 'Docker image built and verified.'
+            echo 'CI/CD pipeline completed successfully!'
+            echo 'Docker image successfully pushed to AWS ECR.'
         }
 
         failure {
@@ -79,3 +125,4 @@ pipeline {
         }
     }
 }
+
