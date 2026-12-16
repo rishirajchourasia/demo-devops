@@ -1,0 +1,14 @@
+services:
+  demo-devops:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    image: demo-devops:compose
+
+    container_name: demo-devops-compose
+
+    ports:
+      - "8082:8080"
+
+    restart: unless-stopped
