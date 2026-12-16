@@ -9,24 +9,19 @@ pipeline {
     environment {
         AWS_REGION = 'us-east-1'
         ECR_REPOSITORY = 'demo-devops'
-        DOCKER_TAG = "${BUILD_NUMBER}"
+        DOCKER_IMAGE = 'demo-devops'
     }
 
     stages {
-        stage('Checkout') {
-            steps {
-                echo 'Checking out source code from GitHub'
-                checkout scm
-            }
-        }
 
         stage('Verify Source Code') {
             steps {
+                echo 'Verifying checked-out source code'
+
                 sh '''
                     pwd
+                    git rev-parse HEAD
                     ls -la
-                    ls -la pom.xml
-                    ls -la Dockerfile
                 '''
             }
         }
@@ -34,6 +29,7 @@ pipeline {
         stage('Build and Test') {
             steps {
                 echo 'Building and testing Spring Boot application'
+
                 sh '''
                     chmod +x mvnw
                     ./mvnw clean verify
@@ -48,18 +44,48 @@ pipeline {
             }
         }
 
+        stage('Prepare Image Metadata') {
+            steps {
+                script {
+                    env.GIT_SHORT_SHA = sh(
+                        script: 'git rev-parse --short=12 HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    env.IMAGE_CREATED = sh(
+                        script: 'date -u +%Y-%m-%dT%H:%M:%SZ',
+                        returnStdout: true
+                    ).trim()
+                }
+
+                echo "Git commit: ${env.GIT_SHORT_SHA}"
+                echo "Jenkins build: ${env.BUILD_NUMBER}"
+            }
+        }
+
         stage('Docker Build') {
             steps {
-                echo 'Building Docker image'
                 sh '''
-                    docker build -t ${ECR_REPOSITORY}:${DOCKER_TAG} .
+                    docker build \
+                        --label org.opencontainers.image.title=demo-devops \
+                        --label org.opencontainers.image.source=https://github.com/rishirajchourasia/demo-devops \
+                        --label org.opencontainers.image.revision=${GIT_COMMIT} \
+                        --label org.opencontainers.image.created=${IMAGE_CREATED} \
+                        -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
+                        -t ${DOCKER_IMAGE}:${GIT_SHORT_SHA} .
                 '''
             }
         }
 
         stage('Docker Image Verification') {
             steps {
-                sh 'docker image inspect ${ECR_REPOSITORY}:${DOCKER_TAG}'
+                sh '''
+                    docker image inspect \
+                        ${DOCKER_IMAGE}:${BUILD_NUMBER}
+
+                    docker image inspect \
+                        ${DOCKER_IMAGE}:${GIT_SHORT_SHA}
+                '''
             }
         }
 
@@ -73,7 +99,7 @@ pipeline {
                     )
                 ]) {
                     sh '''
-                        set -e
+                        set -eu
 
                         export AWS_DEFAULT_REGION="${AWS_REGION}"
 
@@ -81,6 +107,16 @@ pipeline {
                             --query Account --output text)
 
                         ECR_REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+                        DOCKER_CONFIG=$(mktemp -d)
+                        export DOCKER_CONFIG
+
+                        cleanup() {
+                            docker logout "${ECR_REGISTRY}" >/dev/null 2>&1 || true
+                            rm -rf "${DOCKER_CONFIG}"
+                        }
+
+                        trap cleanup EXIT
 
                         echo "Authenticating with Amazon ECR..."
 
@@ -90,20 +126,27 @@ pipeline {
                             --username AWS \
                             --password-stdin "${ECR_REGISTRY}"
 
-                        echo "Tagging Docker image..."
+                        echo "Tagging images for ECR..."
 
                         docker tag \
-                            "${ECR_REPOSITORY}:${DOCKER_TAG}" \
-                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${DOCKER_TAG}"
+                            "${DOCKER_IMAGE}:${BUILD_NUMBER}" \
+                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER}"
 
-                        echo "Pushing image to ECR..."
+                        docker tag \
+                            "${DOCKER_IMAGE}:${GIT_SHORT_SHA}" \
+                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${GIT_SHORT_SHA}"
+
+                        echo "Pushing Jenkins build tag..."
 
                         docker push \
-                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${DOCKER_TAG}"
+                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER}"
 
-                        docker logout "${ECR_REGISTRY}"
+                        echo "Pushing Git commit tag..."
 
-                        echo "Image successfully pushed to ECR."
+                        docker push \
+                            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${GIT_SHORT_SHA}"
+
+                        echo "Both image tags successfully pushed to ECR."
                     '''
                 }
             }
@@ -112,8 +155,8 @@ pipeline {
 
     post {
         success {
-            echo 'CI/CD pipeline completed successfully!'
-            echo 'Docker image successfully pushed to AWS ECR.'
+            echo 'CI pipeline completed successfully!'
+            echo 'Docker images successfully published to AWS ECR.'
         }
 
         failure {
@@ -125,4 +168,3 @@ pipeline {
         }
     }
 }
-
