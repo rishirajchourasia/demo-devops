@@ -10,6 +10,7 @@ pipeline {
         AWS_REGION = 'us-east-1'
         ECR_REPOSITORY = 'demo-devops'
         DOCKER_IMAGE = 'demo-devops'
+        EC2_INSTANCE_ID = 'i-016b3a8d260c77dfd'
     }
 
     stages {
@@ -151,6 +152,71 @@ pipeline {
                 }
             }
         }
+stage('Test SSM Connectivity') {
+    steps {
+        withCredentials([
+            usernamePassword(
+                credentialsId: 'aws-ecr-credentials',
+                usernameVariable: 'AWS_ACCESS_KEY_ID',
+                passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+            )
+        ]) {
+            sh '''
+                set -eu
+
+                export AWS_DEFAULT_REGION="${AWS_REGION}"
+
+                echo "Testing Jenkins to EC2 communication through SSM..."
+
+                COMMAND_ID=$(aws ssm send-command \
+                    --instance-ids "${EC2_INSTANCE_ID}" \
+                    --document-name "AWS-RunShellScript" \
+                    --parameters 'commands=["echo Jenkins successfully connected to EC2 through AWS SSM","hostname","whoami"]' \
+                    --query "Command.CommandId" \
+                    --output text)
+
+                echo "SSM Command ID: ${COMMAND_ID}"
+
+                for i in $(seq 1 30); do
+                    STATUS=$(aws ssm get-command-invocation \
+                        --command-id "${COMMAND_ID}" \
+                        --instance-id "${EC2_INSTANCE_ID}" \
+                        --query "Status" \
+                        --output text 2>/dev/null || true)
+
+                    echo "SSM execution status: ${STATUS}"
+
+                    case "${STATUS}" in
+                        Success)
+                            echo "SSM connectivity test successful!"
+
+                            aws ssm get-command-invocation \
+                                --command-id "${COMMAND_ID}" \
+                                --instance-id "${EC2_INSTANCE_ID}" \
+                                --query "StandardOutputContent" \
+                                --output text
+
+                            exit 0
+                            ;;
+                        Failed|TimedOut|Cancelled|Cancelling)
+                            echo "SSM command failed."
+                            aws ssm get-command-invocation \
+                                --command-id "${COMMAND_ID}" \
+                                --instance-id "${EC2_INSTANCE_ID}" \
+                                --output json
+                            exit 1
+                            ;;
+                    esac
+
+                    sleep 5
+                done
+
+                echo "SSM command did not complete within the expected time."
+                exit 1
+            '''
+        }
+    }
+}
     }
 
     post {
