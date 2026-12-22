@@ -43,6 +43,7 @@ build/
 
 # Terraform variable files
 *.tfvars
+!terraform/terraform-ci.tfvars
 *.tfvars.json
 
 # Terraform crash logs

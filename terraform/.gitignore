@@ -3,6 +3,7 @@
 *.tfstate
 *.tfstate.*
 *.tfvars
+!terraform-ci.tfvars
 *.tfplan
 
 crash.log
