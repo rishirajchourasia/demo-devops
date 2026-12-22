@@ -1,0 +1,6 @@
+vpc_id            = "vpc-0a3f96f1585061066"
+subnet_id         = "subnet-0110a0152451ad235"
+ami_id            = "ami-00f520ee0512d18fc"
+instance_type     = "t3.micro"
+key_name          = "demo-devops-key"
+allowed_ipv4_cidr = "223.233.82.135/32"
