@@ -2,6 +2,10 @@ resource "aws_iam_role" "this" {
   name        = var.role_name
   description = var.role_description
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
 
